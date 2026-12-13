@@ -12,12 +12,14 @@ import {
   Navigation,
   PhoneCall,
   RotateCcw,
+  Send,
   ShieldCheck,
   Square,
   ThumbsDown,
   ThumbsUp,
   Video,
   Volume2,
+  X,
 } from "lucide-react";
 import { BodyMapSvg } from "./BodyMapSvg";
 import { getLanguageOption, LANGUAGE_OPTIONS } from "@/lib/languages";
@@ -95,9 +97,9 @@ export function PatientPane({
   const langConfig = getLanguageOption(selectedLanguage);
 
   const [isRecording, setIsRecording] = useState(false);
+  const [dictationMode, setDictationMode] = useState<"tap" | "hold">("tap");
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [micLevel, setMicLevel] = useState(0);
-  const [silenceCountdown, setSilenceCountdown] = useState<number | null>(null);
   const [isVoiceAnswering, setIsVoiceAnswering] = useState(false);
   const [voiceAnswerStatus, setVoiceAnswerStatus] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -129,6 +131,8 @@ export function PatientPane({
   const yesNoRecorderRef = useRef<WavMicRecorder | null>(null);
   const isVoiceAnsweringRef = useRef(false);
   const isRecordingRef = useRef(false);
+  const holdingRef = useRef(false);
+  const recordStartedAtRef = useRef<number>(0);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const coordsRef = useRef<{ lat: number; lon: number }>({
@@ -327,7 +331,8 @@ export function PatientPane({
     }
   };
 
-  const stopRecordingAndProcess = async (hadSpeech = true) => {
+  const cancelRecording = async () => {
+    holdingRef.current = false;
     if (!recorderRef.current || !isRecordingRef.current) return;
     isRecordingRef.current = false;
     if (timerRef.current) {
@@ -336,16 +341,39 @@ export function PatientPane({
     }
     setIsRecording(false);
     setMicLevel(0);
-    setSilenceCountdown(null);
+    try {
+      await recorderRef.current.stop();
+    } catch {
+      // ignore cleanup error
+    }
+    recorderRef.current = null;
+  };
 
-    if (!hadSpeech) {
+  const stopRecordingAndProcess = async (hadSpeech = true) => {
+    holdingRef.current = false;
+    if (!recorderRef.current || !isRecordingRef.current) return;
+    isRecordingRef.current = false;
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    setIsRecording(false);
+    setMicLevel(0);
+
+    const heldTooShort =
+      dictationMode === "hold" &&
+      performance.now() - recordStartedAtRef.current < 450;
+
+    if (!hadSpeech || heldTooShort) {
       try {
         await recorderRef.current.stop();
       } catch {
         // ignore cleanup error
       }
       setErrorMsg(
-        "No speech detected for 5 seconds. Tap the mic and speak your symptoms."
+        heldTooShort
+          ? "Press and keep holding the button while speaking, or switch to Tap & Finish."
+          : "No speech recorded. Press the dictate button and speak your symptoms."
       );
       onStageChange("intake");
       return;
@@ -383,27 +411,38 @@ export function PatientPane({
     }
   };
 
-  const startRecording = async () => {
+  const startRecording = async (fromHold = false) => {
+    if (isRecordingRef.current) return;
     setErrorMsg(null);
     setScopeNotice(null);
-    setSilenceCountdown(null);
+    holdingRef.current = fromHold;
     try {
       const rec = new WavMicRecorder();
       recorderRef.current = rec;
       isRecordingRef.current = true;
+      recordStartedAtRef.current = performance.now();
       await rec.start({
-        silenceTimeoutMs: 5000,
         onLevel: (level) => setMicLevel(level),
-        onSilenceCountdown: (sec) => setSilenceCountdown(sec),
-        onSilenceTimeout: (hadSpeech) => {
-          void stopRecordingAndProcess(hadSpeech);
-        },
       });
+
+      if (fromHold && !holdingRef.current) {
+        isRecordingRef.current = false;
+        try {
+          await rec.stop();
+        } catch {
+          // ignore cleanup error
+        }
+        setErrorMsg(
+          "Keep holding the button while you speak, or switch to Tap & Finish."
+        );
+        return;
+      }
+
       setIsRecording(true);
       setRecordSeconds(0);
       timerRef.current = setInterval(() => {
         setRecordSeconds((prev) => {
-          if (prev >= 24) {
+          if (prev >= 59) {
             void stopRecordingAndProcess(true);
           }
           return prev + 1;
@@ -411,6 +450,7 @@ export function PatientPane({
       }, 1000);
     } catch {
       isRecordingRef.current = false;
+      holdingRef.current = false;
       setErrorMsg(
         "Microphone access denied or unavailable. Allow mic permission or try a no-mic sample below."
       );
@@ -554,18 +594,15 @@ export function PatientPane({
 
   const startVoiceYesNo = async () => {
     if (audioRef.current) audioRef.current.pause();
-    setVoiceAnswerStatus("Listening... say Yes / అవును / हाँ / ஆம் or No");
+    setVoiceAnswerStatus(
+      "Listening... speak Yes / అవును / हाँ / ஆம் or No, then tap Stop"
+    );
     try {
       const rec = new WavMicRecorder();
       yesNoRecorderRef.current = rec;
       isVoiceAnsweringRef.current = true;
       setIsVoiceAnswering(true);
-      await rec.start({
-        silenceTimeoutMs: 2500,
-        onSilenceTimeout: (hadSpeech) => {
-          void stopVoiceYesNo(hadSpeech);
-        },
-      });
+      await rec.start();
     } catch {
       isVoiceAnsweringRef.current = false;
       setIsVoiceAnswering(false);
@@ -590,9 +627,14 @@ export function PatientPane({
   };
 
   const finalTier = soapNote?.assessment.triage_tier;
+  const isRedResult = stage === "result" && finalTier === "RED";
 
   return (
-    <section className="flex h-full flex-col justify-between rounded-3xl border border-[#DFD6C7] bg-[#FFFFFF] p-5 shadow-sm sm:p-6">
+    <section
+      className={`flex h-full flex-col justify-between rounded-3xl border border-[#DFD6C7] bg-[#FFFFFF] p-5 shadow-sm sm:p-6 ${
+        isRedResult ? "pb-24 sm:pb-24" : ""
+      }`}
+    >
       <div>
         {/* Patient Header + Segmented Language Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EFE9DE] pb-4">
@@ -670,69 +712,207 @@ export function PatientPane({
 
             {/* Studio Voice Console */}
             <div className="rounded-2xl border border-[#E4DCCF] bg-gradient-to-b from-[#FAF7F2] to-[#F3ECE1] p-5 text-center">
-              <p className="text-sm font-semibold text-[#14241F]">
-                2. {isRecording ? langConfig.listeningPrompt : langConfig.speakPrompt}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-left text-sm font-semibold text-[#14241F]">
+                  2. {isRecording ? langConfig.listeningPrompt : langConfig.speakPrompt}
+                </p>
+
+                {!isRecording && (
+                  <div className="inline-flex rounded-xl border border-[#DFD6C7] bg-white p-0.5 text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setDictationMode("tap")}
+                      className={`rounded-lg px-2.5 py-1 transition-colors ${
+                        dictationMode === "tap"
+                          ? "bg-[#14241F] text-white"
+                          : "text-[#5A6560] hover:text-[#14241F]"
+                      }`}
+                    >
+                      Tap & Finish
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDictationMode("hold")}
+                      className={`rounded-lg px-2.5 py-1 transition-colors ${
+                        dictationMode === "hold"
+                          ? "bg-[#14241F] text-white"
+                          : "text-[#5A6560] hover:text-[#14241F]"
+                      }`}
+                    >
+                      Hold to Dictate
+                    </button>
+                  </div>
+                )}
+              </div>
 
               <div className="mt-4 flex flex-col items-center justify-center gap-3">
-                <div className="relative flex items-center justify-center">
-                  {isRecording && (
-                    <span
-                      className="animate-mic-ring absolute h-24 w-24 rounded-full bg-[#D95D39]"
-                      style={{
-                        transform: `scale(${1 + micLevel * 0.55})`,
-                      }}
-                    />
-                  )}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      isRecording
-                        ? void stopRecordingAndProcess(true)
-                        : void startRecording()
-                    }
-                    className={`relative z-10 flex h-20 w-20 items-center justify-center rounded-full text-white shadow-lg transition-all active:scale-95 ${
-                      isRecording
-                        ? "bg-gradient-to-br from-[#B42318] to-[#8A1B12] ring-4 ring-[#FECDCA]"
-                        : "bg-gradient-to-br from-[#D95D39] to-[#BC4421] ring-4 ring-[#D95D39]/15 hover:brightness-105"
-                    }`}
-                    aria-label={isRecording ? "Stop Recording" : "Start Recording"}
-                  >
-                    {isRecording ? (
-                      <Square className="h-7 w-7 fill-current" />
-                    ) : (
-                      <Mic className="h-8 w-8" />
-                    )}
-                  </button>
-                </div>
-
-                {isRecording ? (
-                  <div className="flex flex-col items-center gap-2">
-                    <div className="flex h-5 items-end gap-1">
-                      {[0, 0.15, 0.3, 0.1, 0.25, 0.05, 0.2].map((delay, i) => (
+                {dictationMode === "hold" ? (
+                  <>
+                    <div className="relative flex items-center justify-center">
+                      {isRecording && (
                         <span
-                          key={i}
-                          className="animate-eq-bar w-1 rounded-full bg-[#D95D39]"
+                          className="animate-mic-ring absolute h-24 w-24 rounded-full bg-[#D95D39]"
                           style={{
-                            height: `${Math.max(6, Math.min(20, 8 + micLevel * 18))}px`,
-                            animationDelay: `${delay}s`,
+                            transform: `scale(${1 + micLevel * 0.55})`,
                           }}
                         />
-                      ))}
+                      )}
+                      <button
+                        type="button"
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          try {
+                            e.currentTarget.setPointerCapture(e.pointerId);
+                          } catch {
+                            // ignore capture errors on synthetic events
+                          }
+                          void startRecording(true);
+                        }}
+                        onPointerUp={() => {
+                          holdingRef.current = false;
+                          if (isRecordingRef.current) {
+                            void stopRecordingAndProcess(true);
+                          }
+                        }}
+                        onPointerCancel={() => {
+                          holdingRef.current = false;
+                          void cancelRecording();
+                        }}
+                        className={`relative z-10 flex h-24 w-24 touch-none select-none flex-col items-center justify-center gap-1 rounded-full text-white shadow-lg transition-all ${
+                          isRecording
+                            ? "scale-105 bg-gradient-to-br from-[#B42318] to-[#8A1B12] ring-4 ring-[#FECDCA]"
+                            : "bg-gradient-to-br from-[#D95D39] to-[#BC4421] ring-4 ring-[#D95D39]/15 hover:brightness-105"
+                        }`}
+                        aria-label="Hold to Dictate Symptoms"
+                      >
+                        <Mic className="h-7 w-7" />
+                        <span className="text-[10px] font-bold tracking-wide uppercase">
+                          {isRecording ? "Release" : "Hold"}
+                        </span>
+                      </button>
                     </div>
-                    <div className="flex items-center gap-2 rounded-full bg-white px-3 py-1 font-clinical-mono text-xs font-semibold text-[#B42318] shadow-2xs">
-                      <span className="h-2 w-2 animate-pulse rounded-full bg-[#B42318]" />
-                      00:{String(recordSeconds).padStart(2, "0")} ·{" "}
-                      {silenceCountdown !== null && silenceCountdown > 0
-                        ? `Auto-stopping in ${silenceCountdown}s...`
-                        : "Auto-stops after 5s silence or tap square"}
-                    </div>
-                  </div>
+
+                    {isRecording ? (
+                      <div className="flex flex-col items-center gap-2">
+                        <div className="flex h-5 items-end gap-1">
+                          {[0, 0.15, 0.3, 0.1, 0.25, 0.05, 0.2].map(
+                            (delay, i) => (
+                              <span
+                                key={i}
+                                className="animate-eq-bar w-1 rounded-full bg-[#D95D39]"
+                                style={{
+                                  height: `${Math.max(6, Math.min(20, 8 + micLevel * 18))}px`,
+                                  animationDelay: `${delay}s`,
+                                }}
+                              />
+                            )
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 rounded-full bg-white px-3 py-1 font-clinical-mono text-xs font-semibold text-[#B42318] shadow-2xs">
+                          <span className="h-2 w-2 animate-pulse rounded-full bg-[#B42318]" />
+                          00:{String(recordSeconds).padStart(2, "0")} · Dictating
+                          (release to analyze)
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-[#5A6560]">
+                        Press and hold while speaking — release when done (no
+                        auto-stop timer)
+                      </p>
+                    )}
+                  </>
                 ) : (
-                  <p className="text-xs text-[#5A6560]">
-                    Tap mic & speak — auto-submits automatically after 5s of
-                    silence
-                  </p>
+                  <>
+                    <div className="relative flex items-center justify-center">
+                      {isRecording && (
+                        <span
+                          className="animate-mic-ring absolute h-24 w-24 rounded-full bg-[#D95D39]"
+                          style={{
+                            transform: `scale(${1 + micLevel * 0.55})`,
+                          }}
+                        />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isRecording
+                            ? void stopRecordingAndProcess(true)
+                            : void startRecording(false)
+                        }
+                        className={`relative z-10 flex h-20 w-20 items-center justify-center rounded-full text-white shadow-lg transition-all active:scale-95 ${
+                          isRecording
+                            ? "bg-gradient-to-br from-[#B42318] to-[#8A1B12] ring-4 ring-[#FECDCA]"
+                            : "bg-gradient-to-br from-[#D95D39] to-[#BC4421] ring-4 ring-[#D95D39]/15 hover:brightness-105"
+                        }`}
+                        aria-label={
+                          isRecording ? "Done Dictating" : "Start Dictating"
+                        }
+                      >
+                        {isRecording ? (
+                          <Square className="h-7 w-7 fill-current" />
+                        ) : (
+                          <Mic className="h-8 w-8" />
+                        )}
+                      </button>
+                    </div>
+
+                    {isRecording ? (
+                      <div className="flex w-full flex-col items-center gap-3">
+                        <div className="flex h-5 items-end gap-1">
+                          {[0, 0.15, 0.3, 0.1, 0.25, 0.05, 0.2].map(
+                            (delay, i) => (
+                              <span
+                                key={i}
+                                className="animate-eq-bar w-1 rounded-full bg-[#D95D39]"
+                                style={{
+                                  height: `${Math.max(6, Math.min(20, 8 + micLevel * 18))}px`,
+                                  animationDelay: `${delay}s`,
+                                }}
+                              />
+                            )
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 rounded-full bg-white px-3 py-1 font-clinical-mono text-xs font-semibold text-[#B42318] shadow-2xs">
+                          <span className="h-2 w-2 animate-pulse rounded-full bg-[#B42318]" />
+                          00:{String(recordSeconds).padStart(2, "0")} · Take your
+                          time, no silence cutoff
+                        </div>
+                        <div className="flex flex-wrap items-center justify-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => void stopRecordingAndProcess(true)}
+                            className="inline-flex items-center gap-2 rounded-xl bg-[#1E6B5C] px-4 py-2.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-[#165347]"
+                          >
+                            <Send className="h-3.5 w-3.5" />
+                            Done Speaking · Analyze
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void cancelRecording()}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-[#D4C9B8] bg-white px-3.5 py-2.5 text-xs font-semibold text-[#5A6560] hover:border-[#14241F] hover:text-[#14241F]"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void startRecording(false)}
+                          className="inline-flex items-center gap-2 rounded-full border border-[#D95D39]/40 bg-white px-4 py-1.5 text-xs font-bold text-[#D95D39] shadow-2xs transition-colors hover:bg-[#D95D39] hover:text-white"
+                        >
+                          <Mic className="h-3.5 w-3.5" />
+                          Press to Dictate
+                        </button>
+                        <p className="text-xs text-[#5A6560]">
+                          No auto-stop timer — pause freely & press Done when
+                          finished
+                        </p>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
 
@@ -1178,6 +1358,34 @@ export function PatientPane({
           </button>
         )}
       </div>
+
+      {/* Fixed 1-Tap Emergency Call 108 Bar on every RED result */}
+      {isRedResult && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-0 z-50 px-4 pb-4 pt-2 print:hidden">
+          <div className="pointer-events-auto mx-auto flex max-w-2xl items-center justify-between gap-3 rounded-2xl border-2 border-[#FECDCA] bg-[#B42318] px-4 py-3 text-white shadow-2xl">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/15">
+                <AlertTriangle className="h-5 w-5 animate-pulse text-[#FECDCA]" />
+              </span>
+              <div className="min-w-0">
+                <p className="truncate font-clinical-mono text-[10px] font-bold tracking-wider text-[#FECDCA] uppercase">
+                  Red Triage · Emergency Bypass
+                </p>
+                <p className="truncate text-xs font-semibold text-white sm:text-sm">
+                  One tap to dial emergency ambulance
+                </p>
+              </div>
+            </div>
+            <a
+              href="tel:108"
+              className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-xs font-extrabold text-[#B42318] shadow-sm transition-transform hover:bg-[#FEF3F2] active:scale-95 sm:text-sm"
+            >
+              <PhoneCall className="h-4 w-4" />
+              CALL 108
+            </a>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

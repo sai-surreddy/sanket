@@ -1,7 +1,7 @@
 /**
  * Records microphone audio and encodes it directly to 16kHz mono PCM WAV
  * in the browser so Sarvam AI STT works reliably across all desktop/mobile browsers.
- * Includes voice-activity silence detection to auto-stop after 5s of silence.
+ * Silence auto-stop is opt-in (disabled when silenceTimeoutMs is 0 or omitted).
  */
 export interface WavRecorderOptions {
   onLevel?: (level: number) => void;
@@ -27,7 +27,7 @@ export class WavMicRecorder {
       onLevel,
       onSilenceCountdown,
       onSilenceTimeout,
-      silenceTimeoutMs = 5000,
+      silenceTimeoutMs = 0,
     } = options;
 
     this.chunks = [];
@@ -70,7 +70,7 @@ export class WavMicRecorder {
         this.lastSpeechAt = now;
         this.hadSpeech = true;
         onSilenceCountdown?.(null);
-      } else {
+      } else if (silenceTimeoutMs > 0) {
         const silentMs = now - this.lastSpeechAt;
         if (silentMs >= 1500) {
           const remaining = Math.max(
