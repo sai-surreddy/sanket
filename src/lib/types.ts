@@ -43,6 +43,14 @@ export interface SoapNote {
     patient_verdict_english: string;
     doctor_handoff_notes: string[];
     recommended_facility_type: "EMERGENCY_HOSPITAL" | "LOCAL_PHC_OPD" | "TELE_CONSULT";
+    first_aid_guidance?: {
+      do_now_vernacular: string[];
+      do_now_english: string[];
+      avoid_vernacular: string[];
+      avoid_english: string[];
+      carry_checklist_vernacular: string[];
+      carry_checklist_english: string[];
+    };
   };
 }
 

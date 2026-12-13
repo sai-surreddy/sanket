@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { callNvidiaNemotronJson } from "@/lib/nvidia";
 import { applyClinicalGuardrails } from "@/lib/clinical-guardrails";
+import { buildFirstAidGuidance } from "@/lib/first-aid";
 import { sarvamTranslate } from "@/lib/sarvam";
 import { normalizeSarvamLanguage } from "@/lib/languages";
 import type {
@@ -125,10 +126,14 @@ ${answeredSummary}`;
       ? DEFAULT_ENGLISH_VERDICTS[finalTier]
       : llmOut.patient_verdict_english || DEFAULT_ENGLISH_VERDICTS[finalTier];
 
-    const patientVerdictVernacular = await sarvamTranslate(
-      patientVerdictEnglish,
-      resolvedLang
-    );
+    const [patientVerdictVernacular, firstAidGuidance] = await Promise.all([
+      sarvamTranslate(patientVerdictEnglish, resolvedLang),
+      buildFirstAidGuidance(
+        finalTier,
+        body.soapDraft.subjective.anatomical_site,
+        resolvedLang
+      ),
+    ]);
 
     const soapFinal: SoapNote = {
       ...body.soapDraft,
@@ -152,6 +157,7 @@ ${answeredSummary}`;
           ? llmOut.doctor_handoff_notes
           : [],
         recommended_facility_type: facilityType,
+        first_aid_guidance: firstAidGuidance,
       },
     };
 

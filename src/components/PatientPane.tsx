@@ -3,13 +3,16 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Ban,
   CheckCircle2,
+  ClipboardList,
   Loader2,
   MapPin,
   Mic,
   Navigation,
   PhoneCall,
   RotateCcw,
+  ShieldCheck,
   Square,
   ThumbsDown,
   ThumbsUp,
@@ -1047,6 +1050,112 @@ export function PatientPane({
                     ))}
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* Safe While-You-Wait First-Aid & Carry Checklist */}
+            {soapNote.plan.first_aid_guidance && (
+              <div className="rounded-2xl border border-[#DFD6C7] bg-[#FFFFFF] p-4 shadow-2xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EFE9DE] pb-2.5">
+                  <div className="flex items-center gap-2 text-xs font-bold text-[#14241F]">
+                    <ShieldCheck className="h-4 w-4 text-[#1E6B5C]" />
+                    While Going to the Doctor · Safe First-Aid
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const fa = soapNote.plan.first_aid_guidance;
+                      if (!fa) return;
+                      const spoken = [
+                        ...fa.do_now_vernacular,
+                        ...fa.avoid_vernacular,
+                      ].join(" ");
+                      void speakWithSarvam(spoken, resolvedLanguage);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#E4DCCF] bg-[#FAF7F2] px-2.5 py-1 text-[11px] font-semibold text-[#14241F] hover:bg-[#EFE8DB]"
+                  >
+                    <Volume2 className="h-3 w-3 text-[#D95D39]" />
+                    Listen Steps
+                  </button>
+                </div>
+
+                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {/* Do This Now */}
+                  <div className="rounded-xl border border-[#ABEFC6] bg-[#ECFDF3]/70 p-3">
+                    <span className="font-clinical-mono text-[10px] font-bold tracking-wider text-[#067647] uppercase">
+                      Do This Now
+                    </span>
+                    <ul className="mt-2 space-y-2">
+                      {soapNote.plan.first_aid_guidance.do_now_vernacular.map(
+                        (item, i) => (
+                          <li key={i} className="text-xs text-[#14241F]">
+                            <p className="font-bold leading-snug">{item}</p>
+                            <p className="mt-0.5 text-[11px] text-[#31423B]">
+                              {
+                                soapNote.plan.first_aid_guidance
+                                  ?.do_now_english[i]
+                              }
+                            </p>
+                          </li>
+                        )
+                      )}
+                    </ul>
+                  </div>
+
+                  {/* Do NOT Do */}
+                  <div className="rounded-xl border border-[#FECDCA] bg-[#FEF3F2]/75 p-3">
+                    <span className="inline-flex items-center gap-1 font-clinical-mono text-[10px] font-bold tracking-wider text-[#B42318] uppercase">
+                      <Ban className="h-3 w-3" />
+                      Do Not Do (No Unprescribed Pills)
+                    </span>
+                    <ul className="mt-2 space-y-2">
+                      {soapNote.plan.first_aid_guidance.avoid_vernacular.map(
+                        (item, i) => (
+                          <li key={i} className="text-xs text-[#14241F]">
+                            <p className="font-bold leading-snug">{item}</p>
+                            <p className="mt-0.5 text-[11px] text-[#5A2D28]">
+                              {
+                                soapNote.plan.first_aid_guidance
+                                  ?.avoid_english[i]
+                              }
+                            </p>
+                          </li>
+                        )
+                      )}
+                    </ul>
+                  </div>
+                </div>
+
+                {/* Carry With You Checklist */}
+                <div className="mt-3 rounded-xl border border-[#E4DCCF] bg-[#FAF7F2] p-3">
+                  <span className="inline-flex items-center gap-1.5 font-clinical-mono text-[10px] font-bold tracking-wider text-[#14241F] uppercase">
+                    <ClipboardList className="h-3 w-3 text-[#D95D39]" />
+                    Carry With You
+                  </span>
+                  <ul className="mt-1.5 space-y-1.5">
+                    {soapNote.plan.first_aid_guidance.carry_checklist_vernacular.map(
+                      (item, i) => (
+                        <li
+                          key={i}
+                          className="flex items-start gap-2 text-xs text-[#14241F]"
+                        >
+                          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#1E6B5C]" />
+                          <div>
+                            <span className="font-semibold">{item}</span>{" "}
+                            <span className="text-[11px] text-[#5A6560]">
+                              (
+                              {
+                                soapNote.plan.first_aid_guidance
+                                  ?.carry_checklist_english[i]
+                              }
+                              )
+                            </span>
+                          </div>
+                        </li>
+                      )
+                    )}
+                  </ul>
+                </div>
               </div>
             )}
           </div>
