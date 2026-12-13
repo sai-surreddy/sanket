@@ -92,12 +92,13 @@ export async function sarvamTextToSpeech(
   return audioBase64;
 }
 
-export async function sarvamTranslate(
+export async function sarvamTranslateText(
   text: string,
+  sourceLanguageCode: Exclude<LanguageCode, "unknown">,
   targetLanguageCode: Exclude<LanguageCode, "unknown">
 ): Promise<string> {
   const cleanText = text.trim();
-  if (!cleanText || targetLanguageCode === "en-IN") {
+  if (!cleanText || sourceLanguageCode === targetLanguageCode) {
     return cleanText;
   }
 
@@ -109,7 +110,7 @@ export async function sarvamTranslate(
     },
     body: JSON.stringify({
       input: cleanText,
-      source_language_code: "en-IN",
+      source_language_code: sourceLanguageCode,
       target_language_code: targetLanguageCode,
       mode: "formal",
       model: "sarvam-translate:v1",
@@ -123,4 +124,18 @@ export async function sarvamTranslate(
 
   const data = (await res.json()) as { translated_text?: string };
   return data.translated_text?.trim() || cleanText;
+}
+
+export async function sarvamTranslateToEnglish(
+  text: string,
+  sourceLanguageCode: Exclude<LanguageCode, "unknown">
+): Promise<string> {
+  return sarvamTranslateText(text, sourceLanguageCode, "en-IN");
+}
+
+export async function sarvamTranslate(
+  text: string,
+  targetLanguageCode: Exclude<LanguageCode, "unknown">
+): Promise<string> {
+  return sarvamTranslateText(text, "en-IN", targetLanguageCode);
 }

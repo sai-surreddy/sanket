@@ -313,6 +313,7 @@ export function PatientPane({
         throw new Error("Incomplete analysis returned.");
       }
 
+      onZoneChange(data.soap_draft.subjective.anatomical_site);
       onSoapUpdate(data.soap_draft);
       setQuestions(data.questions);
       setActiveQuestionIdx(0);
